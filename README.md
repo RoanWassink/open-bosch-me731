@@ -66,6 +66,12 @@ Sister repository to [`RoanWassink/open-marelli-8gmf`](https://github.com/RoanWa
 # Verify C167 Boot Mode entry via VAG KKL USB (Connector A Pin 20 -> GND before power-on):
 .\.venv\Scripts\openme731.exe bsl-probe --port COM3
 
+# 100% read-only SHA-256 double-read Vault Backup (512 KB Flash + 1 KB EEPROM via VAG KKL USB):
+.\.venv\Scripts\openme731.exe bsl-backup --target both --baud 57600
+# Or double-click Run_ME731_BootBackup.bat for an interactive Dutch Windows wizard!
+# Test without car using the built-in C167CR simulator:
+.\.venv\Scripts\openme731.exe bsl-backup --target both --simulate
+
 # Offline ST95080 EEPROM tools:
 .\.venv\Scripts\openme731.exe eeprom-inspect eeprom_95080.bin
 .\.venv\Scripts\openme731.exe eeprom-virginize eeprom_95080.bin --out eeprom_95080_virgin.bin
@@ -80,7 +86,9 @@ Sister repository to [`RoanWassink/open-marelli-8gmf`](https://github.com/RoanWa
   - **Never** sends SecurityAccess keys (only `RequestSeed`, so zero ECU lockout risk).
   - **Never** sends erase (`0x31`) or download (`0x34`) services.
   - Restores clean KWP2000/OBD-II state (`82` StopCommunication + `ATD`) on exit.
-- `openme731 bsl-probe` only sends the single C167 auto-baud byte (`0x00`) and reads the 1-byte silicon ID (`0xD5`) — it never writes flash or EEPROM.
+- `openme731 bsl-probe` and `openme731 bsl-backup` are **100% read-only by construction**:
+  - The clean-room MIT C167CR RAM agent (`c167_agent.py`) contains **zero** flash erase/program routines and **zero** SPI EEPROM write/WREN opcodes.
+  - Every chunk is verified with an XOR checksum + `0x55` framing trailer and retried automatically; Vault Backups default to **double-read SHA-256 verification** across two full passes.
 - `openme731 eeprom-virginize` **never** overwrites your original file in-place; it always writes to a separate output file and verifies mirrored bytes + row checksum deltas.
 - Never share `.bin` flash/EEPROM dumps publicly (manufacturer software & immobilizer/VIN data). Share only recon JSONs, docs, and `.xdf` definitions.
 

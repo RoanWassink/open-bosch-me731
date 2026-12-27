@@ -110,7 +110,40 @@ Always confirm your exact HW/SW via `openme731 recon` (`1A 92` / `1A 94` / `1A 9
 
 ---
 
-## 8. Related Open-Source ME7 References
+## 8. Busso V6 Donor ECU Compatibility & Self-Reliance Blueprint
+
+Because genuine **Alfa Romeo 156 GTA (3.2 V6) ME7.3.1** ECUs are extremely scarce, long-term self-reliance depends on two things: **(a)** verified backups of your own working ECU, and **(b)** knowing which donor ECUs are safe to flash with your GTA firmware.
+
+### Donor ECU Compatibility Matrix
+
+| Donor Vehicle / Engine | Bosch ECU Family | Known Bosch HW Numbers | Verdict for 156 GTA (3.2 ME7.3.1) |
+|---|---|---|---|
+| **156 GTA 3.2 V6** | **ME7.3.1** | `0 261 207 609`, `0 261 207 811` | **Exact match.** 1:1 clone (Flash + EEPROM) or virginized EEPROM. |
+| **147 GTA 3.2 V6** | **ME7.3.1** | `0 261 207 967` | **Best donor.** Same 6-cyl ME7.3.1 hardware (C167CR + `AM29F400BB` + `ST95080`). Flash full 156 GTA 512 KB Flash + 156 GTA EEPROM (clone or virgin) in Boot Mode to convert from 147 CAN body-computer firmware to 156 K-Line CODE 2 firmware. |
+| **GT 3.2 V6** | **ME7.3.1** | `0 261 208 571`, `0 261 208 320` | **Best donor.** Same 6-cyl ME7.3.1 hardware; flash full 156 GTA 512 KB Flash + EEPROM in Boot Mode. |
+| **166 3.2 V6 / GTV & Spider 3.2 V6 (CF3)** | **ME7.3.1** | *(3.2 CF3 ME7.3.1 variants)* | **Strong donor.** Same 6-cyl ME7.3.1 hardware; flash full 156 GTA 512 KB Flash + EEPROM in Boot Mode. |
+| **156 2.5 V6 Euro 3 / CF3** (2001–2005, DBW) & **166/GTV 2.5/3.0 CF3** | **ME3.1** | `0 261 206 663`, `0 261 207 597`, `0 261 206 705` | **Experimental / verify before relying on it.** Shares the 2×64-pin hybrid housing, C167, `AM29F400BB` (512 KB), `ST95080` (1 KB), 6 ignition/injector drivers, DBW, and Connector A Boot Mode pinout — **but** `ME3.1` is not blindly guaranteed 100% hardware-identical to `ME7.3.1` (possible CAN/periphery revision differences). Validate on bench & car before treating as a proven spare. |
+| **156 2.5 V6 Euro 2 / CF2** (1997–2000, cable throttle) | **ME2.1** | *(CF2 ME2.1)* | **Incompatible.** No electronic throttle (DBW) hardware. |
+| **147 / 156 / GT 1.6 / 1.8 / 2.0 Twin Spark** | **ME7.3.1 (4-cyl)** | `0 261 206 707`–`716`, `0 261 208 725` | **Cannot run a V6 engine** (only 4 ignition/injector power stages), but ideal as a **€25–€50 bench test mule** for Boot Mode tooling. |
+
+> **Long-term fallback:** Plug-and-play standalone ECU kits (e.g. EcuMaster Black/Pro 8 or SCS Delta 900 with direct ME7.3.1 2×64-pin harness adapters) exist as an ultimate fallback if hybrid Bosch units become completely unobtainable.
+> **Preventive care:** The primary failure mode of ME7.3.1 on Busso V6 engines is radiant heat from the rear bank manifold/pre-cat directly beneath the ECU breaking internal hybrid wire bonds. Heat shielding or ECU relocation significantly extends lifespan.
+
+### Two-Pillar Self-Reliance Workflow
+
+1. **Vault Backup (Read-Only, Zero Risk):**
+   - Double-read `AM29F400BB` (512 KB Flash) and `ST95080` (1 KB EEPROM) in Boot Mode via VAG KKL USB (PC or Android USB-C OTG) and verify identical SHA-256 hashes across both passes.
+   - Store immutable copies off-car.
+2. **Failure Mode 1 — ECU Hardware Failure:**
+   - Source a compatible 6-cyl donor ECU (table above) and flash your backed-up 512 KB Flash + either your original 1 KB EEPROM (**1:1 clone**, plug-and-play with existing keys) or a virginized 1 KB EEPROM (`openme731 eeprom-virginize`, auto-learns your car's Alfa CODE 2 on first MAR).
+3. **Failure Mode 2 — Key Transponder or Alfa CODE 2 Box Failure:**
+   - **Preventive:** Have a spare physical transponder key cloned/programmed while a working key exists.
+   - **Software Recovery (Immo-OFF):** Patch the immobilizer check in your backed-up 512 KB GTA Flash (verified on your exact C167 disassembly, with valid ME7 Main/Multipoint/CRC checksums) and flash in Boot Mode. *(Note: the dashboard CODE warning lamp may remain lit if the CODE 2 box itself sees no valid key.)*
+
+---
+
+## 9. Related Open-Source ME7 References
 
 - [`nyetlabs/me7-logger`](https://github.com/nyetlabs/me7-logger) — Open-source Go replacement for ME7Info / ME7Logger (`me7info` scans ME7 C167 binaries with masked byte needles to generate TunerPro `.xdf`, WinOLS `.kp`, Ghidra label `.tsv`, and `.ecu` RAM logger definitions; `me7logger` logs RAM over K-Line via `0x23` or `Session 0x86`). Primarily VAG ME7.1/ME7.5-focused, so Alfa ME7.3.1 needles require verification against a real 512 KB GTA dump.
+
 

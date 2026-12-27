@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from openme731.c167_bsl import probe_c167_bsl
+from openme731.c167_bsl import probe_c167_bsl, run_bootmode_backup
 from openme731.eeprom import diff_eeprom, inspect_eeprom, virginize_me731_eeprom
 from openme731.recon import ReconOptions, run_me731_recon
 from openme731.transport import (
@@ -62,19 +62,25 @@ def _cmd_recon(args: argparse.Namespace) -> int:
     return 0 if summary.get("physical_kwp_ok") else 1
 
 
+def _select_kkl_link(port_arg: str | None, simulate: bool) -> RawKlineTransport | MockC167BslTransport | None:
+    if simulate:
+        return MockC167BslTransport()
+    if port_arg:
+        return RawKlineTransport(port=port_arg)
+    ports = list_serial_ports()
+    if not ports:
+        print("[FOUT] Geen COM-poort gevonden. Sluit de VAG KKL USB-kabel aan en geef --port op.", file=sys.stderr)
+        return None
+    # Prefer FT232R (0403:6001) or CH340 over OBDLink SX (0403:6015 / STN) for Boot Mode
+    kkl_candidates = [p for p in ports if "0403:6001" in p.hwid.upper() or "CH340" in p.likely_role.upper()]
+    chosen = kkl_candidates[0] if kkl_candidates else ports[0]
+    return RawKlineTransport(port=chosen.device)
+
+
 def _cmd_bsl_probe(args: argparse.Namespace) -> int:
-    if args.simulate:
-        link = MockC167BslTransport()
-    else:
-        if not args.port:
-            ports = list_serial_ports()
-            if not ports:
-                print("[FOUT] Geen COM-poort gevonden. Sluit de VAG KKL USB-kabel aan en geef --port op.", file=sys.stderr)
-                return 1
-            port = ports[0].device
-        else:
-            port = args.port
-        link = RawKlineTransport(port=port)
+    link = _select_kkl_link(args.port, args.simulate)
+    if link is None:
+        return 1
 
     res = probe_c167_bsl(link, baudrate=args.baud, timeout_s=args.timeout)
     print(f"Transport : {link.name}")
@@ -83,6 +89,79 @@ def _cmd_bsl_probe(args: argparse.Namespace) -> int:
     print(f"Chip ID   : {f'0x{res.chip_id:02X}' if res.chip_id is not None else 'geen'}")
     print(f"Status    : {res.message}")
     return 0 if res.ok else 1
+
+
+def _cmd_bsl_backup(args: argparse.Namespace) -> int:
+    link = _select_kkl_link(args.port, args.simulate)
+    if link is None:
+        return 1
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = Path(args.out_dir) if args.out_dir else Path(f"me731_vault_backup_{stamp}")
+    double_read = not args.single_read
+    last_phase = ""
+
+    def on_status(msg: str) -> None:
+        nonlocal last_phase
+        if last_phase:
+            print()
+            last_phase = ""
+        print(f"[*] {msg}")
+
+    def on_progress(phase: str, done: int, total: int) -> None:
+        nonlocal last_phase
+        last_phase = phase
+        pct = (done * 100.0) / max(1, total)
+        bar_len = 24
+        filled = int((done * bar_len) // max(1, total))
+        bar = "#" * filled + "-" * (bar_len - filled)
+        unit = f"{done // 1024}/{total // 1024} KB" if total >= 4096 else f"{done}/{total} B"
+        print(f"\r    {phase:<10} [{bar}] {pct:5.1f}% ({unit})", end="", flush=True)
+        if done >= total:
+            print()
+            last_phase = ""
+
+    print("=== Open Bosch ME7.3.1 — C167 Boot Mode Kluis-Backup (100% Read-Only) ===")
+    print(f"Transport   : {link.name}")
+    print(f"Doel        : {args.target} | Baud: {args.baud} | Dubbele verificatie: {'JA' if double_read else 'NEE'}")
+    print(f"Uitvoermap  : {out_dir}\n")
+
+    try:
+        res = run_bootmode_backup(
+            link,
+            out_dir=out_dir,
+            target=args.target,
+            baudrate=args.baud,
+            double_read=double_read,
+            status_cb=on_status,
+            progress_cb=on_progress,
+        )
+    except Exception as exc:
+        if last_phase:
+            print()
+        print(f"\n[FOUT] Backup mislukt: {exc}", file=sys.stderr)
+        return 1
+
+    print("\n=== Backup Samenvatting ===")
+    print(f"Status          : {res.message}")
+    print(f"C167 Silicon    : ChipID=0x{res.chip_id:02X} | IDCHIP={res.idchip_hex} | Duur: {res.duration_s}s")
+    if res.eeprom_sha256:
+        ee_v = "2x SHA-256 IDENTIEK" if res.eeprom_double_verified else "1x gelezen"
+        print(f"EEPROM (1 KB)   : {res.eeprom_path} ({ee_v})")
+        print(f"  SHA-256       : {res.eeprom_sha256}")
+        if res.eeprom_summary:
+            s = res.eeprom_summary
+            print(
+                f"  ECU ID        : HW={s.get('bosch_hw') or '?'} | SW={s.get('bosch_sw') or '?'} | "
+                f"Alfa={s.get('alfa_drawing') or '?'} | ISO={s.get('iso_code') or '?'}"
+            )
+            print(f"  Virgin/CS     : {s.get('virgin_status')} ({s.get('valid_cs_pages')} pagina's CS geldig)")
+    if res.flash_sha256:
+        fl_v = "2x SHA-256 IDENTIEK" if res.flash_double_verified else "1x gelezen"
+        print(f"Flash (512 KB)  : {res.flash_path} ({fl_v})")
+        print(f"  SHA-256       : {res.flash_sha256}")
+    print(f"Manifest        : {res.manifest_path}")
+    return 0
 
 
 def _cmd_eeprom_inspect(args: argparse.Namespace) -> int:
@@ -184,6 +263,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_bsl.add_argument("--timeout", type=float, default=1.0, help="Timeout in seconden")
     p_bsl.add_argument("--simulate", action="store_true", help="Gebruik ingebouwde C167CR BSL simulator")
     p_bsl.set_defaults(func=_cmd_bsl_probe)
+
+    p_bak = sub.add_parser(
+        "bsl-backup",
+        help="100% read-only C167 Boot Mode Kluis-Backup van 512 KB Flash (AM29F400BB) & 1 KB EEPROM (ST95080)",
+    )
+    p_bak.add_argument("--port", help="COM-poort van de VAG KKL USB-kabel")
+    p_bak.add_argument(
+        "--target",
+        choices=("both", "eeprom", "flash"),
+        default="both",
+        help="Wat uitlezen: both (EEPROM + Flash, standaard), eeprom (1 KB) of flash (512 KB)",
+    )
+    p_bak.add_argument("--baud", type=int, default=57600, help="Baudrate (57600 snel / 19200 of 10400 extra stabiel)")
+    p_bak.add_argument("--single-read", action="store_true", help="Sla 2e verificatie-pass over (niet aanbevolen)")
+    p_bak.add_argument("--out-dir", help="Uitvoermap voor backupbestanden (standaard me731_vault_backup_<datum>)")
+    p_bak.add_argument("--simulate", action="store_true", help="Test volledig met ingebouwde C167CR BSL simulator")
+    p_bak.set_defaults(func=_cmd_bsl_backup)
 
     p_ei = sub.add_parser("eeprom-inspect", help="Inspecteer een 1 KB ST95080 (of 512 B ST95040) EEPROM-dump")
     p_ei.add_argument("file", help="Pad naar EEPROM .bin dump")

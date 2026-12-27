@@ -401,14 +401,74 @@ class MockME731Transport(Transport):
         return f"7F {c[:2]} 11"
 
 
-class MockC167BslTransport(RawByteLink):
-    """Realistic Infineon C167CR Boot Mode simulator (half-duplex K-Line echo + 0xD5 ID)."""
+def _build_demo_me731_eeprom() -> bytes:
+    """Build a realistic 1024-byte Alfa Romeo 156 GTA ST95080 EEPROM with valid ME7.3.1 page checksums."""
+    buf = bytearray(b"\xFF" * 1024)
 
-    def __init__(self, *, chip_id: int | None = 0xD5, echo: bool = True) -> None:
+    def put_normal_page(page_idx: int, data14: bytes, primary_idx: int | None = None) -> None:
+        assert len(data14) == 14
+        idx = page_idx if primary_idx is None else primary_idx
+        cs = (0x10000 - sum(data14) - idx) & 0xFFFF
+        off = page_idx * 16
+        buf[off : off + 14] = data14
+        buf[off + 14] = cs & 0xFF
+        buf[off + 15] = (cs >> 8) & 0xFF
+
+    def put_immo_page(page_idx: int, data14: bytes) -> None:
+        assert len(data14) == 14
+        cs = (0x0DF1 - sum(data14)) & 0xFFFF
+        off = page_idx * 16
+        buf[off : off + 14] = data14
+        buf[off + 14] = cs & 0xFF
+        buf[off + 15] = (cs >> 8) & 0xFF
+
+    put_immo_page(5, bytes.fromhex("33 4D B2 28 31 6B 40 20 25 32 02 FF FF FF"))
+    put_immo_page(6, bytes.fromhex("33 4D B2 28 31 6B 40 20 25 32 02 FF FF FF"))
+    hw_page = b"\x00\x00" + b"0261207811" + b"\x00\x00"
+    put_normal_page(9, hw_page, primary_idx=9)
+    put_normal_page(10, hw_page, primary_idx=9)
+    put_normal_page(11, b"\x00\x00" + b"1037367622" + b"\x00\x00")
+    put_normal_page(12, b"55184707      ")
+    put_normal_page(13, bytes.fromhex("00 00 00 00 00 00 7C 86 2F 01 07 00 00 00"))
+    return bytes(buf)
+
+
+def _build_demo_me731_flash(size: int = 0x80000) -> bytes:
+    """Build a deterministic non-uniform 512 KB ME7.3.1 AM29F400BB demo flash image."""
+    pattern = bytes((i * 37 + (i >> 8) * 13) & 0xFF for i in range(size))
+    buf = bytearray(pattern)
+    marker = b"BOSCH ME7.3.1 0261207811 1037367622 ALFA 156 GTA 3.2 V6 SIM"
+    buf[0x100 : 0x100 + len(marker)] = marker
+    return bytes(buf)
+
+
+class MockC167BslTransport(RawByteLink):
+    """Realistic Infineon C167CR Boot Mode simulator (half-duplex K-Line echo + Stage 1/2 RO agent)."""
+
+    def __init__(
+        self,
+        *,
+        chip_id: int | None = 0xD5,
+        idchip: int = 0x0C82,
+        echo: bool = True,
+        eeprom_data: bytes | None = None,
+        flash_data: bytes | None = None,
+        corrupt_first_read_chunk: bool = False,
+    ) -> None:
         self._chip_id = chip_id
+        self._idchip = idchip
         self._echo = echo
+        self._eeprom = eeprom_data if eeprom_data is not None else _build_demo_me731_eeprom()
+        self._flash = flash_data if flash_data is not None else _build_demo_me731_flash()
+        self._corrupt_first_read_chunk = corrupt_first_read_chunk
+        self._corrupted_once = False
         self._open = False
         self._rx = bytearray()
+        self._state = "INIT"  # INIT -> STAGE1 -> STAGE2 -> AGENT
+        self._stage1_buf = bytearray()
+        self._stage2_buf = bytearray()
+        self._stage2_expected = 0
+        self._cmd_buf = bytearray()
 
     @property
     def name(self) -> str:
@@ -417,6 +477,11 @@ class MockC167BslTransport(RawByteLink):
     def open(self, baudrate: int = 9600) -> None:
         self._open = True
         self._rx.clear()
+        self._state = "INIT"
+        self._stage1_buf.clear()
+        self._stage2_buf.clear()
+        self._cmd_buf.clear()
+        self._corrupted_once = False
 
     def close(self) -> None:
         self._open = False
@@ -429,8 +494,98 @@ class MockC167BslTransport(RawByteLink):
             raise RuntimeError("MockC167BslTransport is not open")
         if self._echo:
             self._rx.extend(data)
-        if data == b"\x00" and self._chip_id is not None:
-            self._rx.append(self._chip_id)
+        for b in data:
+            self._feed_byte(b)
+
+    def _feed_byte(self, b: int) -> None:
+        from openme731.c167_agent import (
+            AGENT_MAGIC,
+            AGENT_NACK,
+            AGENT_TRAILER,
+            CMD_PING,
+            CMD_READ_EE_SR,
+            CMD_READ_EEPROM,
+            CMD_READ_MEM,
+            CMD_RESET,
+            ME731_FLASH_BASE,
+            STAGE2_RO_AGENT,
+        )
+
+        if self._state == "INIT":
+            if b == 0x00 and self._chip_id is not None:
+                self._rx.append(self._chip_id)
+                if self._chip_id == 0xD5:
+                    self._state = "STAGE1"
+            return
+
+        if self._state == "STAGE1":
+            self._stage1_buf.append(b)
+            if len(self._stage1_buf) == 32:
+                # Stage 1 carries Stage 2 byte length in MOV R1, #len at bytes 6..7
+                self._stage2_expected = self._stage1_buf[6] | (self._stage1_buf[7] << 8)
+                self._state = "STAGE2"
+            return
+
+        if self._state == "STAGE2":
+            self._stage2_buf.append(b)
+            if len(self._stage2_buf) == self._stage2_expected:
+                if bytes(self._stage2_buf) == STAGE2_RO_AGENT:
+                    self._state = "AGENT"
+                    self._rx.extend(AGENT_MAGIC)
+                    self._rx.append(self._idchip & 0xFF)
+                    self._rx.append((self._idchip >> 8) & 0xFF)
+            return
+
+        if self._state == "AGENT":
+            self._cmd_buf.append(b)
+            cmd = self._cmd_buf[0]
+            if cmd == CMD_PING:
+                self._cmd_buf.clear()
+                self._rx.extend(AGENT_MAGIC)
+            elif cmd == CMD_READ_EE_SR:
+                self._cmd_buf.clear()
+                self._rx.extend(bytes([0x00, AGENT_TRAILER]))
+            elif cmd == CMD_RESET:
+                self._cmd_buf.clear()
+                self._rx.append(AGENT_TRAILER)
+                self._state = "INIT"
+            elif cmd == CMD_READ_MEM:
+                if len(self._cmd_buf) == 6:
+                    addr = self._cmd_buf[1] | (self._cmd_buf[2] << 8) | (self._cmd_buf[3] << 16)
+                    length = self._cmd_buf[4] | (self._cmd_buf[5] << 8)
+                    self._cmd_buf.clear()
+                    rel = addr - ME731_FLASH_BASE
+                    if 0 <= rel and rel + length <= len(self._flash):
+                        chunk = self._flash[rel : rel + length]
+                    else:
+                        chunk = bytes(length)
+                    xor_cs = 0
+                    for x in chunk:
+                        xor_cs ^= x
+                    if self._corrupt_first_read_chunk and not self._corrupted_once:
+                        self._corrupted_once = True
+                        xor_cs ^= 0xFF
+                    self._rx.extend(chunk)
+                    self._rx.append(xor_cs)
+                    self._rx.append(AGENT_TRAILER)
+            elif cmd == CMD_READ_EEPROM:
+                if len(self._cmd_buf) == 5:
+                    off = self._cmd_buf[1] | (self._cmd_buf[2] << 8)
+                    length = self._cmd_buf[3] | (self._cmd_buf[4] << 8)
+                    self._cmd_buf.clear()
+                    chunk = bytes(self._eeprom[(off + i) % len(self._eeprom)] for i in range(length))
+                    xor_cs = 0
+                    for x in chunk:
+                        xor_cs ^= x
+                    if self._corrupt_first_read_chunk and not self._corrupted_once:
+                        self._corrupted_once = True
+                        xor_cs ^= 0xFF
+                    self._rx.extend(chunk)
+                    self._rx.append(xor_cs)
+                    self._rx.append(AGENT_TRAILER)
+            else:
+                self._cmd_buf.clear()
+                self._rx.append(AGENT_NACK)
 
     def read_exact(self, count: int, timeout_s: float = 1.0) -> bytes:
         if not self._open:
@@ -438,3 +593,4 @@ class MockC167BslTransport(RawByteLink):
         out = bytes(self._rx[:count])
         del self._rx[:count]
         return out
+
