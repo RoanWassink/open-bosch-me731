@@ -96,3 +96,21 @@ Because a genuine **Alfa Romeo 156 GTA 3.2 V6 ME7.3.1** ECU is extremely rare an
 2. **Double-Read Verified Full Backups:** Before ever writing a single byte to the GTA ECU, dump **both** the 512 KB `AM29F400BB` Flash and the 1 KB `ST95080` EEPROM **twice** and confirm identical SHA-256 hashes. Keep immutable copies off-car.
 3. **Cheap Test-Bench Mule Strongly Recommended:** A scrapyard **Alfa 147 / 156 1.6 or 2.0 Twin Spark ME7.3.1** costs roughly €25–€50 and uses the **exact same C167CR + AM29F400BB + ST95080 (`CS=P4.7`) + Connector A Pin 20 boot hardware** (only fewer ignition/injector power stages). Validate every write/erase/virginize tool on a cheap TS ME7.3.1 bench ECU first before touching the GTA ECU!
 4. **Never Write Without Verified Checksums:** ME7.3.1 verifies Flash Main + Multipoint (+ optional CRC) checksums and EEPROM per-page checksums on boot. Every write tool must refuse invalid checksums.
+
+---
+
+## 7. Known Alfa Romeo 156 GTA (3.2 V6) ME7.3.1 Part Numbers
+
+Always confirm your exact HW/SW via `openme731 recon` (`1A 92` / `1A 94` / `1A 91`) before searching for or comparing a stock `.bin`:
+
+| Bosch HW | Bosch SW | Alfa / Fiat OE | Notes |
+|---|---|---|---|
+| `0 261 207 609` | `1 037 363 702` | `55180795` / `73500524` | Alfa 156 3.2 V6 GTA (250 hp) |
+| `0 261 207 811` | `1 037 367 622` | `55184707` | Alfa 156 3.2 V6 GTA (ISO `7C862F0107`) |
+
+---
+
+## 8. Related Open-Source ME7 References
+
+- [`nyetlabs/me7-logger`](https://github.com/nyetlabs/me7-logger) — Open-source Go replacement for ME7Info / ME7Logger (`me7info` scans ME7 C167 binaries with masked byte needles to generate TunerPro `.xdf`, WinOLS `.kp`, Ghidra label `.tsv`, and `.ecu` RAM logger definitions; `me7logger` logs RAM over K-Line via `0x23` or `Session 0x86`). Primarily VAG ME7.1/ME7.5-focused, so Alfa ME7.3.1 needles require verification against a real 512 KB GTA dump.
+
