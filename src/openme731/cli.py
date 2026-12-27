@@ -91,8 +91,13 @@ def _cmd_eeprom_inspect(args: argparse.Namespace) -> int:
     print(f"Bestand      : {args.file}")
     print(f"Chip / maat  : {info.chip_guess}")
     print(f"SHA-256      : {info.sha256}")
+    if any((info.identity.bosch_hw, info.identity.bosch_sw, info.identity.alfa_drawing, info.identity.iso_code_hex)):
+        print(
+            f"ECU ID       : HW={info.identity.bosch_hw or '?'} | SW={info.identity.bosch_sw or '?'} | "
+            f"Alfa={info.identity.alfa_drawing or '?'} | ISO={info.identity.iso_code_hex or '?'}"
+        )
     print(f"Virgin status: {info.virgin_status}")
-    print(f"Std ME7 CS ok: {info.std_me7_valid_pages}/{len(info.pages)} pagina's\n")
+    print(f"ME7.3.1 CS ok: {info.valid_cs_pages} niet-lege pagina's geldig\n")
     print(f"{'Pg':>2} {'Offset':>6}  {'Data (14 bytes)':<41}  {'CS(LE)':>6}  {'C=(CS+Sum)':>10}  {'Notes'}")
     print("-" * 92)
     for pg in info.pages:
@@ -102,10 +107,12 @@ def _cmd_eeprom_inspect(args: argparse.Namespace) -> int:
         notes: list[str] = []
         if pg.offset in (0x0050, 0x0060):
             notes.append(f"VIRGIN_BYTE=0x{pg.data[8]:02X}")
-        if pg.std_me7_cs_match:
-            notes.append("stdME7")
         if pg.is_blank:
             notes.append("blank")
+        elif pg.cs_valid:
+            notes.append(f"OK({pg.cs_rule})")
+        else:
+            notes.append(f"exp=0x{pg.expected_cs:04X}")
         print(
             f"{pg.page_index:2d} 0x{pg.offset:04X}  {hex14}  0x{pg.stored_cs:04X}  "
             f"    0x{pg.inferred_constant:04X}  {', '.join(notes)}"

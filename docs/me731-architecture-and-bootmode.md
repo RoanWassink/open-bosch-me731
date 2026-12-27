@@ -47,11 +47,12 @@ Target vehicle: **Alfa Romeo 156 GTA (3.2 V6 24V Busso, 932A.000)** (also applic
 1. **Virginize (`ST95080` EEPROM):**
    - Clears the donor vehicle pairing from a used ME7.3.1.
    - When installed in your 156 GTA and ignition is turned to **MAR**, the ECU automatically learns your car's **Alfa CODE 2** transponder code. Anti-theft stays 100% functional.
-   - Documented Alfa ME7.3.1 EEPROM layout:
+   - Hardware-verified Alfa ME7.3.1 EEPROM layout (confirmed against real dump `0261207811-1037367622`):
      - 1 KB (`1024` bytes) organized as 64 × 16-byte pages (`0x0000`–`0x03F0`).
      - Each 16-byte page consists of 14 data bytes (`page[0:14]`) followed by a 2-byte little-endian `uint16` checksum (`page[14:16]`).
-     - Pages `0x0050` (page 5) and `0x0060` (page 6) carry mirrored virgin/immo status bytes at offsets **`0x0058`** and **`0x0068`** (paired: `0x25` → virgin: bitwise complement `0xDA`).
-     - Row checksums at **`0x005E`** and **`0x006E`** satisfy `new_cs = (old_cs - (new_val - old_val)) & 0xFFFF` (e.g. `0x25 → 0xDA` adds `+0xB5` to byte sum, so checksum decreases by `0xB5`).
+     - Normal pages (`0x00`, `0x03`, `0x04`, `0x07`–`0x0D`): `checksum = (0x10000 - sum(page[0:14]) - primary_page_index) & 0xFFFF` (mirrored pages like `0x0A` use their primary page index `9`).
+     - Pages `0x0050` (page 5) and `0x0060` (page 6) carry mirrored Alfa CODE 2 virgin/immo status bytes at offsets **`0x0058`** and **`0x0068`** (paired: `0x25` → virgin: bitwise complement `0xDA`), with row checksum formula **`(0x0DF1 - sum(page[0:14])) & 0xFFFF`** at **`0x005E`** and **`0x006E`** (so changing `0x25 → 0xDA` subtracts `0xB5` from the checksum).
+     - Embedded ECU identity strings inside ST95080: Bosch HW at `0x0092` (mirrored `0x00A2`), Bosch SW at `0x00B2`, Alfa drawing number at `0x00C0`, ISO code at `0x00D6`.
 2. **1:1 Clone (Flash + EEPROM):**
    - Copies both the 512 KB Flash and 1 KB EEPROM from your original ECU to a matching Bosch hardware ECU. Plug-and-play interchangeable without relearning.
 3. **Immo-OFF (`AM29F400BB` Flash):**
@@ -60,16 +61,19 @@ Target vehicle: **Alfa Romeo 156 GTA (3.2 V6 24V Busso, 932A.000)** (also applic
 
 ---
 
-## 5. Connector A Boot Mode Pinout & Mandatory Pre-Power Checks
+## 5. Connector A Boot Mode Pinout (Alfa Romeo ME3.1 / ME7.3.1)
 
-The ME7.3.1 has two 64-pin connectors (**A** and **B**). **Connector A** is on the identification-label side (vehicle harness side; Connector B is engine harness side).
+The ME7.3.1 has two 64-pin connectors (**A** and **B**). **Connector A** is on the identification-label side (vehicle harness side; Connector B is engine harness side). Connector A has 4 rows of 16 pins (`1–16`, `17–32`, `33–48`, `49–64`).
 
-| Connector A Pin | Function | Verification Status |
+| Connector A Pin(s) | Function | Source / Status |
 |---|---|---|
-| **A20** | **C167 Boot Mode (`P0L.4`)** — connect to **GND** *before* powering on to enter C167 BSL | Confirmed (Alfa eLearn & Bosch ME7.3.1 docs) |
-| **A53** | **Diagnostic K-Line** → OBD-II Pin 7 / VAG KKL K-Line | Confirmed (Alfa eLearn) |
-| **ECU Metal Housing** | **Power Ground (GND)** (plus harness signal grounds) | Confirmed |
-| **+12V Permanent (Kl. 30) & +12V Ignition (Kl. 15)** | **CAUTION — DO NOT ASSUME FROM FIAT ME7.3H4!** Alfa ME7.3.1 has a different supply pinout from Fiat ME7.3H4 (commonly reported Alfa pins include A15/A16/A32/A47/A48/A38 depending on variant). | **MUST BE VERIFIED** against the Alfa 156 GTA eLearn wiring diagram and with a multimeter on your car's Connector A harness before powering any ECU on a bench! |
+| **A24, A25, A49** *(+ ECU housing)* | **0V (GND)** | Confirmed (ByteShooter Alfa ME3.1/ME7.3.1 bench diagram) |
+| **A15** | **+12V direct (Kl. 30)** | Confirmed (ByteShooter Alfa ME3.1/ME7.3.1 bench diagram) |
+| **A16, A32, A47, A48** | **+12V ignition (Kl. 15)** | Confirmed (ByteShooter Alfa ME3.1/ME7.3.1 bench diagram) |
+| **A53** | **Diagnostic K-Line** → OBD-II Pin 7 / VAG KKL K-Line | Confirmed (Alfa eLearn & ByteShooter) |
+| **A20** | **C167 Boot Mode (`P0L.4`)** → **0V (GND)** *before* applying +12V | Confirmed (Alfa eLearn & ByteShooter) |
+
+> **Warning:** Alfa Romeo ME7.3.1 has a **different** pinout from Fiat ME7.3H4 (Punto/Stilo). Always double-check pin orientation on Connector A (label side, pin 1 bottom-right / pin 64 top-left) and use a current-limited 12V bench supply (~1–2 A limit) on first power-up!
 
 ### C167 Hardware Bootstrap Loader (BSL) Protocol
 1. Power OFF the ECU.

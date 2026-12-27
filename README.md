@@ -88,5 +88,6 @@ Sister repository to [`RoanWassink/open-marelli-8gmf`](https://github.com/RoanWa
 
 ## Documentation
 
-- [docs/me731-architecture-and-bootmode.md](docs/me731-architecture-and-bootmode.md) — Hardware architecture, cable roles, Connector A boot pinout, Virginize vs. Clone vs. Immo-OFF, and safety rules for the rare 156 GTA ECU.
+- [docs/me731-architecture-and-bootmode.md](docs/me731-architecture-and-bootmode.md) — Hardware architecture, cable roles, verified Connector A boot pinout, Virginize vs. Clone vs. Immo-OFF, and safety rules for the rare 156 GTA ECU.
 - [docs/kwp2000-car-side-reference.md](docs/kwp2000-car-side-reference.md) — Alfa 156 K-Line KWP2000 framing, keep-alive, DTCs, and NRC reference (from Multiecuscan 5.5.0).
+- [docs/re-me7eeprom-c167-protocol.md](docs/re-me7eeprom-c167-protocol.md) — Static safety analysis of `ME7EEPROM` v1.40, root cause of its `0x70101` verify bug, and open C167 BSL / MiniMon wire protocol specification.
