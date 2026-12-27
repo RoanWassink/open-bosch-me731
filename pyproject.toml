@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openme731"
+version = "0.1.0"
+description = "Open-source OBD-II KWP2000 reconnaissance, C167 boot-mode tooling, ST95080 EEPROM/virginizer, checksums, and map definitions for Bosch Motronic ME7.3.1 ECUs (Alfa Romeo 156 GTA 3.2 V6 Busso)"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = [
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+openme731 = "openme731.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
